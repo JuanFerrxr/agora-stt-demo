@@ -19,7 +19,14 @@ export const config = {
     tokenTtlSeconds: Number(process.env.AGORA_TOKEN_TTL ?? 3600),
   },
   summary: {
-    provider: (process.env.SUMMARY_PROVIDER?.trim().toLowerCase() === 'extractive') ? 'extractive' : 'gemini',
+    provider: ['extractive', 'groq'].includes(process.env.SUMMARY_PROVIDER?.trim().toLowerCase())
+      ? process.env.SUMMARY_PROVIDER.trim().toLowerCase()
+      : 'gemini',
+  },
+  groq: {
+    apiKey: required('GROQ_API_KEY'),
+    model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+    apiBase: process.env.GROQ_API_BASE?.trim() || 'https://api.groq.com/openai/v1',
   },
   gemini: {
     apiKey: required('GEMINI_API_KEY'),
@@ -35,6 +42,6 @@ export function missingConfig() {
   if (!config.agora.appCertificate) m.push('AGORA_APP_CERTIFICATE');
   if (!config.agora.customerId) m.push('AGORA_CUSTOMER_ID');
   if (!config.agora.customerSecret) m.push('AGORA_CUSTOMER_SECRET');
-  if (!config.gemini.apiKey && config.summary.provider === 'gemini') m.push('GEMINI_API_KEY (notes will use the offline summarizer)');
+  if (!config.gemini.apiKey && !config.groq.apiKey && config.summary.provider !== 'extractive') m.push('GEMINI_API_KEY or GROQ_API_KEY (notes will use the offline summarizer)');
   return m;
 }

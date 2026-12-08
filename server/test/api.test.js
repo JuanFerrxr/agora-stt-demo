@@ -170,6 +170,39 @@ test('summary: provider "extractive" never calls the model', async () => {
   assert.equal(r.fallbackReason, null);
 });
 
+test('summary: Gemini down -> Groq writes the notes', async () => {
+  const seen = [];
+  const r = await summarize(segs, {
+    retryDelayMs: 1,
+    generate: async () => { throw new Error('429 RESOURCE_EXHAUSTED quota exceeded'); },
+    generateGroq: async (msgs, model) => { seen.push(model); assert.match(msgs[1].content, /<transcript>/); return JSON.stringify(GOOD); },
+  });
+  assert.equal(r.provider, 'groq');
+  assert.equal(r.model, 'openai/gpt-oss-120b');
+  assert.match(r.fallbackReason, /Gemini: Gemini hit its rate limit/);
+  assert.deepEqual(seen, ['openai/gpt-oss-120b']);
+});
+
+test('summary: provider "groq" tries Groq first; both failing -> offline with both reasons', async () => {
+  const order = [];
+  const r = await summarize(segs, {
+    provider: 'groq', retryDelayMs: 1,
+    generateGroq: async () => { order.push('groq'); throw new Error('401 Invalid API Key'); },
+    generate: async () => { order.push('gemini'); throw new Error('400 API key not valid'); },
+  });
+  assert.deepEqual(order, ['groq', 'gemini']);
+  assert.equal(r.provider, 'extractive');
+  assert.match(r.fallbackReason, /Groq: .*Invalid API Key.*\| Gemini: .*API key not valid/);
+});
+
+test('summary: long model output is clamped instead of rejected', async () => {
+  const long = { ...GOOD, summary: 'x'.repeat(3000), key_points: Array.from({ length: 14 }, (_, i) => `point ${i}`) };
+  const r = await summarize(segs, { generate: async () => JSON.stringify(long) });
+  assert.equal(r.provider, 'gemini');
+  assert.ok(r.notes.summary.length <= 1500);
+  assert.equal(r.notes.key_points.length, 10);
+});
+
 test('extractive notes: owners, due dates, decisions and questions', async () => {
   const { extractiveNotes } = await import('../src/extractive.js');
   const n = extractiveNotes([
