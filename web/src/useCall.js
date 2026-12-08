@@ -5,7 +5,7 @@ import { decodeStt } from './sttProto.js';
 
 AgoraRTC.setLogLevel(3);
 
-const DEVICE_ERRORS = {
+export const DEVICE_ERRORS = {
   PERMISSION_DENIED: 'permission was denied',
   NOT_READABLE: 'is being used by another app',
   DEVICE_NOT_FOUND: 'was not found',
@@ -66,7 +66,7 @@ export function useCall() {
     }
   }, []);
 
-  const join = useCallback(async ({ name, channel }) => {
+  const join = useCallback(async ({ name, channel, micOn: wantMic = true, camOn: wantCam = true, previewCam = null }) => {
     setPhase('joining');
     setSegments([]); setInterim({}); setNotices([]);
     const uid = Math.floor(Math.random() * 800000) + 1000;
@@ -117,20 +117,26 @@ export function useCall() {
 
       const toPublish = [];
       try {
-        tracksRef.current.mic = await AgoraRTC.createMicrophoneAudioTrack();
-        toPublish.push(tracksRef.current.mic);
-        setHasMic(true); setMicOn(true);
+        const mic = await AgoraRTC.createMicrophoneAudioTrack();
+        tracksRef.current.mic = mic;
+        if (wantMic) toPublish.push(mic); else await mic.setEnabled(false);
+        setHasMic(true); setMicOn(wantMic);
       } catch (e) {
         setHasMic(false);
         notify('error', `Microphone ${DEVICE_ERRORS[e.code] ?? 'is unavailable'}. Others will not hear you and you will not be transcribed.`);
       }
-      try {
-        tracksRef.current.cam = await AgoraRTC.createCameraVideoTrack();
-        toPublish.push(tracksRef.current.cam);
-        setHasCam(true); setCamOn(true);
-      } catch (e) {
-        setHasCam(false);
-        notify('warning', `Camera ${DEVICE_ERRORS[e.code] ?? 'is unavailable'}. You joined with audio only.`);
+      if (wantCam) {
+        try {
+          tracksRef.current.cam = previewCam ?? await AgoraRTC.createCameraVideoTrack();
+          toPublish.push(tracksRef.current.cam);
+          setHasCam(true); setCamOn(true);
+        } catch (e) {
+          setHasCam(false); setCamOn(false);
+          notify('warning', `Camera ${DEVICE_ERRORS[e.code] ?? 'is unavailable'}. You joined with audio only.`);
+        }
+      } else {
+        previewCam?.close();
+        setHasCam(true); setCamOn(false);
       }
       if (toPublish.length) await client.publish(toPublish);
       syncRemote();
@@ -139,6 +145,7 @@ export function useCall() {
       api.sttStatus(channel).then((r) => setStt((x) => ({ ...x, status: r.status }))).catch(() => {});
     } catch (e) {
       notify('error', joinErrorMessage(e));
+      if (previewCam && tracksRef.current.cam !== previewCam) previewCam.close();
       await cleanup();
       setPhase('idle');
     }
@@ -166,14 +173,33 @@ export function useCall() {
     setPhase('left');
   }, []);
 
+  const setTrackOn = useCallback(async (t, on) => {
+    const client = clientRef.current;
+    await t.setEnabled(on);
+    if (on && client && !client.localTracks.includes(t)) await client.publish(t);
+  }, []);
+
   const toggleMic = useCallback(async () => {
     const t = tracksRef.current.mic; if (!t) return;
-    await t.setEnabled(!micOn); setMicOn(!micOn);
-  }, [micOn]);
+    try { await setTrackOn(t, !micOn); setMicOn(!micOn); } catch (e) { notify('error', `Could not change the microphone: ${e.message}`); }
+  }, [micOn, notify, setTrackOn]);
+
   const toggleCam = useCallback(async () => {
-    const t = tracksRef.current.cam; if (!t) return;
-    await t.setEnabled(!camOn); setCamOn(!camOn);
-  }, [camOn]);
+    try {
+      let t = tracksRef.current.cam;
+      if (!t) {
+        t = await AgoraRTC.createCameraVideoTrack();
+        tracksRef.current.cam = t;
+        await clientRef.current?.publish(t);
+        setCamOn(true);
+        return;
+      }
+      await setTrackOn(t, !camOn);
+      setCamOn(!camOn);
+    } catch (e) {
+      notify('error', `Camera ${DEVICE_ERRORS[e.code] ?? 'is unavailable'}.`);
+    }
+  }, [camOn, notify, setTrackOn]);
 
   const startTranscription = useCallback(async () => {
     const s = sessionRef.current; if (!s) return;
