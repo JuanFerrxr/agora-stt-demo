@@ -31,6 +31,12 @@ export function useCall() {
   const [stt, setStt] = useState({ status: 'NOT_STARTED', busy: false });
   const [segments, setSegments] = useState([]);
   const [interim, setInterim] = useState({});
+  const [speaking, setSpeaking] = useState({});
+  const [joinedAt, setJoinedAt] = useState(null);
+  const [networkQuality, setNetworkQuality] = useState(0);
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const namesRef = useRef({});
 
   const notify = useCallback((tone, text) => {
     const id = Math.random().toString(36).slice(2);
@@ -42,7 +48,12 @@ export function useCall() {
   const refreshNames = useCallback(async () => {
     const s = sessionRef.current;
     if (!s) return;
-    try { setNames(await api.participants(s.channel)); } catch { /* names are cosmetic */ }
+    try {
+      const map = await api.participants(s.channel);
+      namesRef.current = map;
+      setNames(map);
+      return map;
+    } catch { return namesRef.current; }
   }, []);
 
   const speakerName = useCallback((uid) => {
@@ -66,7 +77,7 @@ export function useCall() {
     }
   }, []);
 
-  const join = useCallback(async ({ name, channel, micOn: wantMic = true, camOn: wantCam = true, previewCam = null }) => {
+  const join = useCallback(async ({ name, channel, micOn: wantMic = true, camOn: wantCam = true, previewCam = null, previewMic = null, cameraId = null }) => {
     setPhase('joining');
     setSegments([]); setInterim({}); setNotices([]);
     const uid = Math.floor(Math.random() * 800000) + 1000;
@@ -76,7 +87,7 @@ export function useCall() {
       if (health.missing?.length) notify('warning', `Server .env is missing: ${health.missing.join(', ')}`);
       const { appId, token } = await api.token(channel, uid, name);
       if (!appId) throw new Error('The server has no AGORA_APP_ID configured');
-      sessionRef.current = { channel, uid, name, botUid: String(health.sttBotUid), appId };
+      sessionRef.current = { channel, uid, name, botUid: String(health.sttBotUid), appId, cameraId };
 
       const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
       clientRef.current = client;
@@ -86,7 +97,12 @@ export function useCall() {
         if (cur === 'RECONNECTING') notify('warning', 'Connection lost. Reconnecting…');
         if (cur === 'DISCONNECTED' && reason && reason !== 'LEAVE') notify('error', `Disconnected (${reason}).`);
       });
-      client.on('user-joined', () => { refreshNames(); syncRemote(); });
+      client.on('user-joined', async (user) => {
+        syncRemote();
+        if (String(user.uid) === sessionRef.current?.botUid) return;
+        const map = await refreshNames();
+        notify('info', `${map?.[String(user.uid)] || `Guest ${user.uid}`} joined the call.`);
+      });
       client.on('user-published', async (user, mediaType) => {
         if (String(user.uid) === sessionRef.current?.botUid) return;
         await client.subscribe(user, mediaType);
@@ -94,7 +110,13 @@ export function useCall() {
         syncRemote();
       });
       client.on('user-unpublished', syncRemote);
-      client.on('user-left', syncRemote);
+      client.on('user-left', (user, reason) => {
+        syncRemote();
+        if (String(user.uid) === sessionRef.current?.botUid) return;
+        const who = namesRef.current[String(user.uid)] || `Guest ${user.uid}`;
+        notify('info', reason === 'ServerTimeOut' ? `${who} lost their connection.` : `${who} left the call.`);
+      });
+      client.on('network-quality', (q) => setNetworkQuality(Math.max(q.uplinkNetworkQuality, q.downlinkNetworkQuality)));
       client.on('stream-message', onStreamMessage);
       client.on('token-privilege-will-expire', async () => {
         try {
@@ -117,17 +139,18 @@ export function useCall() {
 
       const toPublish = [];
       try {
-        const mic = await AgoraRTC.createMicrophoneAudioTrack();
+        const mic = previewMic ?? await AgoraRTC.createMicrophoneAudioTrack();
         tracksRef.current.mic = mic;
         if (wantMic) toPublish.push(mic); else await mic.setEnabled(false);
         setHasMic(true); setMicOn(wantMic);
       } catch (e) {
+        previewMic?.close();
         setHasMic(false);
         notify('error', `Microphone ${DEVICE_ERRORS[e.code] ?? 'is unavailable'}. Others will not hear you and you will not be transcribed.`);
       }
       if (wantCam) {
         try {
-          tracksRef.current.cam = previewCam ?? await AgoraRTC.createCameraVideoTrack();
+          tracksRef.current.cam = previewCam ?? await AgoraRTC.createCameraVideoTrack(cameraId ? { cameraId } : undefined);
           toPublish.push(tracksRef.current.cam);
           setHasCam(true); setCamOn(true);
         } catch (e) {
@@ -140,12 +163,14 @@ export function useCall() {
       }
       if (toPublish.length) await client.publish(toPublish);
       syncRemote();
+      setJoinedAt(Date.now());
       setPhase('joined');
 
       api.sttStatus(channel).then((r) => setStt((x) => ({ ...x, status: r.status }))).catch(() => {});
     } catch (e) {
       notify('error', joinErrorMessage(e));
       if (previewCam && tracksRef.current.cam !== previewCam) previewCam.close();
+      if (previewMic && tracksRef.current.mic !== previewMic) previewMic.close();
       await cleanup();
       setPhase('idle');
     }
@@ -159,6 +184,7 @@ export function useCall() {
     clientRef.current?.removeAllListeners();
     clientRef.current = null;
     setRemoteUsers([]); setConnection('DISCONNECTED'); setHasMic(false); setHasCam(false);
+    setSpeaking({}); setNetworkQuality(0); setAudioBlocked(false);
   }
 
   const leave = useCallback(async () => {
@@ -188,7 +214,8 @@ export function useCall() {
     try {
       let t = tracksRef.current.cam;
       if (!t) {
-        t = await AgoraRTC.createCameraVideoTrack();
+        const cameraId = sessionRef.current?.cameraId;
+        t = await AgoraRTC.createCameraVideoTrack(cameraId ? { cameraId } : undefined);
         tracksRef.current.cam = t;
         await clientRef.current?.publish(t);
         setCamOn(true);
@@ -245,6 +272,61 @@ export function useCall() {
   }, [phase, stt.status, notify]);
 
   useEffect(() => {
+    if (phase !== 'joined') return undefined;
+    const t = setInterval(() => {
+      const client = clientRef.current;
+      const s = sessionRef.current;
+      if (!client || !s) return;
+      const next = {};
+      const mic = tracksRef.current.mic;
+      if (mic?.enabled && mic.getVolumeLevel() > 0.06) next[String(s.uid)] = true;
+      for (const u of client.remoteUsers) {
+        if (u.audioTrack && u.audioTrack.getVolumeLevel() > 0.06) next[String(u.uid)] = true;
+      }
+      setSpeaking((prev) => {
+        const a = Object.keys(prev).sort().join();
+        const b = Object.keys(next).sort().join();
+        return a === b ? prev : next;
+      });
+    }, 300);
+    return () => clearInterval(t);
+  }, [phase]);
+
+  useEffect(() => {
+    AgoraRTC.onAutoplayFailed = () => setAudioBlocked(true);
+    AgoraRTC.onMicrophoneChanged = (info) => {
+      const mic = tracksRef.current.mic;
+      if (info.state === 'INACTIVE' && mic && mic.getTrackLabel() === info.device.label) {
+        notify('error', `Your microphone (${info.device.label}) was disconnected. Plug it back in or pick another one.`);
+      } else if (info.state === 'ACTIVE') {
+        notify('info', `Microphone connected: ${info.device.label}`);
+      }
+    };
+    AgoraRTC.onCameraChanged = (info) => {
+      const cam = tracksRef.current.cam;
+      if (info.state === 'INACTIVE' && cam && cam.getTrackLabel() === info.device.label) {
+        notify('error', `Your camera (${info.device.label}) was disconnected.`);
+      }
+    };
+    const goOffline = () => { setOffline(true); notify('warning', 'You are offline. The call will reconnect when your internet is back.'); };
+    const goOnline = () => { setOffline(false); notify('info', 'Back online.'); };
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+    return () => {
+      AgoraRTC.onAutoplayFailed = undefined;
+      AgoraRTC.onMicrophoneChanged = undefined;
+      AgoraRTC.onCameraChanged = undefined;
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, [notify]);
+
+  const enableAudio = useCallback(() => {
+    for (const u of clientRef.current?.remoteUsers ?? []) u.audioTrack?.play();
+    setAudioBlocked(false);
+  }, []);
+
+  useEffect(() => {
     const onUnload = () => {
       const s = sessionRef.current;
       if (s && startedSttRef.current) stopSttOnUnload(s.channel);
@@ -258,6 +340,7 @@ export function useCall() {
     micOn, camOn, hasMic, hasCam, toggleMic, toggleCam,
     stt, startTranscription, stopTranscription,
     segments, interim, speakerName,
+    speaking, joinedAt, networkQuality, offline, audioBlocked, enableAudio,
     localVideoTrack: () => tracksRef.current.cam,
     session: () => sessionRef.current,
     join, leave,
@@ -268,6 +351,9 @@ function joinErrorMessage(e) {
   const code = e?.code ?? '';
   if (code === 'CAN_NOT_GET_GATEWAY_SERVER' || /token/i.test(e?.message ?? '')) {
     return 'Agora rejected the token. Check AGORA_APP_ID and AGORA_APP_CERTIFICATE in server/.env (they must belong to the same project).';
+  }
+  if (/Failed to fetch|NetworkError|Load failed/i.test(e?.message ?? '')) {
+    return 'Cannot reach the app server. Make sure `npm run dev` is running, then try again.';
   }
   if (code === 'INVALID_PARAMS') return 'Invalid channel or user settings.';
   if (code === 'NETWORK_ERROR' || code === 'NETWORK_TIMEOUT') return 'Network problem while joining. Check your connection and try again.';
