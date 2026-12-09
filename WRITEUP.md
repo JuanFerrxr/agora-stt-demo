@@ -113,7 +113,7 @@ The notes always have the same shape, enforced twice: by the LLM's JSON schema (
 }
 ```
 
-(Illustrative example of the shape.) Owners must be speaker names from the transcript or `null`, so the model cannot invent people. Due dates are filled only when someone said one. The notes are written in the language of the call, and they can be copied or downloaded as Markdown. The UI shows which provider wrote them.
+Owners must be speaker names from the transcript or `null`, so the model cannot invent people. Due dates are filled only when someone said one. The notes are written in the language of the call, and they can be copied or downloaded as Markdown. The UI shows which provider wrote them.
 
 ## Engineering tradeoffs
 
