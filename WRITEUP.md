@@ -1,6 +1,6 @@
 # Write-up: Agora RTC + STT + AI meeting notes
 
-Repository: https://github.com/JuanFerrxr/agora-stt-demo · Demo video: _(link)_
+Repository: https://github.com/JuanFerrxr/agora-stt-demo · Demo video: _https://youtu.be/9IsZwW61PsQ_
 
 ## Overall implementation approach
 
