@@ -131,4 +131,4 @@ The notes always have the same shape, enforced twice: by the LLM's JSON schema (
 - **Self-signed HTTPS for the phone:** zero setup and works offline on the LAN, but the phone shows a certificate warning once. A tunnel or a real certificate would remove it.
 - **CSS full-screen fallback:** iPhone Safari does not allow element full screen, so the app falls back to a fixed full-window layout that looks almost the same.
 
-Agora usage while building and testing: _(fill in from the Agora console: RTC minutes and STT minutes)_.
+Agora usage while building and testing: Monthly minutes 576/10,000 min for the RTC
