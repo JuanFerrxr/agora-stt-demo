@@ -1,5 +1,7 @@
 # Meeting Notes: Agora RTC + Real-Time STT + AI summary
 
+**Demo video:** _(link)_ · **Write-up:** [WRITEUP.md](WRITEUP.md)
+
 A small web app that runs a video call with the **Agora Web SDK**, transcribes it live with **Agora Real-Time Speech-to-Text (7.x)**, and turns the transcript into structured **meeting notes** (summary, key points, decisions, action items, open questions) with an LLM: **Gemini**, with **Groq** as a second provider. If both are unavailable, an offline extractive summarizer still produces the notes.
 
 ```
