@@ -35,3 +35,15 @@ export const MoonIcon = () => (
 export const LinkIcon = () => (
   <svg {...base} width={16} height={16}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
 );
+
+export const ExpandIcon = () => (
+  <svg {...base}><path d="M4 9V4h5" /><path d="M20 9V4h-5" /><path d="M4 15v5h5" /><path d="M20 15v5h-5" /></svg>
+);
+
+export const ShrinkIcon = () => (
+  <svg {...base}><path d="M9 4v5H4" /><path d="M15 4v5h5" /><path d="M9 20v-5H4" /><path d="M15 20v-5h5" /></svg>
+);
+
+export const TranscriptIcon = () => (
+  <svg {...base}><path d="M4 5h16v11H9l-5 4z" /><path d="M8 9h8" /><path d="M8 12h5" /></svg>
+);
