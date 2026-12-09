@@ -13,7 +13,19 @@ Browser (React + Vite)                         Server (Node + Express)
                                                └─ POST /api/summary        Gemini → Groq → offline (JSON schema + Zod)
 ```
 
-All secrets (App Certificate, RESTful Customer ID/Secret, Gemini key) stay on the server. The browser only receives the App ID, which is public by design, and short-lived tokens.
+All secrets (App Certificate, RESTful Customer ID/Secret, Gemini and Groq keys) stay on the server. The browser only receives the App ID, which is public by design, and short-lived tokens.
+
+## Exercise checklist
+
+| Requirement | Where |
+|---|---|
+| Join and leave a video call (Agora RTC SDK) | `web/src/useCall.js` (`agora-rtc-sdk-ng`), tokens from `server/src/token.js` |
+| Display the call transcript (Agora STT) | `server/src/stt.js` (STT 7.x REST), `web/src/sttProto.js` (Protobuf decoding), transcript panel and full-screen overlay |
+| Generate a meeting summary from the transcript | `server/src/summary.js` (Gemini → Groq → offline), notes panel |
+| Clear UI/UX | Pre-join screen, Meet-style call layout, floating controls, full screen, light/dark, phone layout |
+| Failure handling (token, permission, device, network) | See "What works → Failure handling" below and the table in [WRITEUP.md](WRITEUP.md) |
+| Structured notes | Summary, key points, decisions, action items (owner, due), open questions |
+| Tradeoffs | [WRITEUP.md](WRITEUP.md#engineering-tradeoffs) |
 
 ## Run it
 
@@ -26,11 +38,11 @@ npm run dev                         # server on :3001, web on :5173
 ```
 
 1. Open http://localhost:5173, enter your name and a channel (default `demo`) and **Join call**.
-2. Join the same channel from a second browser or an incognito window. **Invite** in the controls bar copies a URL with the channel already filled in.
-3. Press **Start transcription** and talk. Grey italic text is interim; it turns into a final line with a timestamp.
+2. Join the same channel from a second browser, an incognito window or a phone (see below). **Invite**, above the video, copies a URL with the channel already filled in.
+3. Press the **CC** button in the floating controls to start transcription, and talk. Grey italic text is interim; it turns into a final line with the speaker and a timestamp. The full-screen button shows the call with a translucent transcript overlay.
 4. Press **Generate notes**, during the call or after leaving. Then copy them or download them as Markdown.
 
-Tests (no credentials needed, Agora and Gemini are faked): `npm test`.
+Tests (22, no credentials needed; Agora STT and the LLMs are faked): `npm test`.
 
 ### Join from a phone
 
@@ -61,7 +73,8 @@ web/
   src/api.js        calls to the server (+ sendBeacon to stop STT when the tab closes)
   src/notes.js      notes → Markdown
   test/stt.test.js  decoding tests
-NOTES.md            development log used for the write-up
+WRITEUP.md          write-up: approach, AI usage, main technical issue, tradeoffs
+CLAUDE.md           rules given to the AI coding agent
 ```
 
 ## How the notes are generated
@@ -82,17 +95,18 @@ Set `SUMMARY_PROVIDER=extractive` to skip the LLMs entirely (useful for testing 
 
 ## What works
 
-- A pre-join screen with a camera preview, where you choose to join with the mic and camera on or off.
+- A pre-join screen like Meet's: camera preview, a mic level meter, microphone and camera pickers, and mic/camera on or off before you join.
+- Call UI like a conventional meeting app: active-speaker highlight (from audio levels), "Ana joined / left" notifications, a call timer, floating icon controls over the video with Meet's shortcuts (Ctrl/⌘+D mic, Ctrl/⌘+E camera), an **Invite** link, and a **full-screen** mode with a translucent transcript overlay you can show or hide (meeting notes stay in the normal view).
 - Join and leave a call; mute and unmute the mic and camera; see and hear remote participants. Like Meet or FaceTime, you fill the screen while you are alone; when someone joins they take the main view and you move to a small picture-in-picture. The STT bot is hidden.
 - Start and stop Agora STT from the UI. A live transcript shows the speaker, interim and final text, and timestamps.
 - Meeting notes from the transcript: summary, key points, decisions, action items with owner and due date, and open questions. Copy or download them as Markdown.
 - Responsive layout for phones, and light and dark themes (follows the system setting, with a toggle in the top bar).
 - Failure handling:
-  - **Tokens:** an invalid token gets a clear message; the token renews automatically on `token-privilege-will-expire`.
-  - **Devices:** if camera or mic permission is denied, or a device is missing or busy, you join with what works and see why.
-  - **Network:** a connection pill and a "Reconnecting…" notice; joining gives up after 20 s with a clear message.
+  - **Tokens:** an invalid token gets a clear message; the token renews automatically on `token-privilege-will-expire`; an expired session tells you to rejoin.
+  - **Permissions and devices:** a denied, missing or busy mic or camera is detected on the pre-join screen; you still join with what works and see why. Unplugging the mic or camera mid-call shows a notice. If the browser blocks autoplay, a "Click to hear the others" button appears.
+  - **Network:** a "Reconnecting…" overlay on the video, an "Offline" state when the browser loses internet, a "Poor connection" pill from Agora's network-quality events, "X lost their connection" when a peer times out, joining gives up after 20 s, and a clear message if the app server is not running.
   - **STT:** Agora's error `reason` is shown; the agent status is polled, so an idle timeout or `FAILED` is visible; a double click never starts two agents.
-  - **Summary:** a transcript that is too short is rejected without calling the model. If Gemini answers 503/429 it retries and tries fallback models; if it still fails (or returns invalid JSON, or the key is wrong), the server builds the notes with the offline summarizer and the UI says why.
+  - **Summary:** a transcript that is too short is rejected without calling the model. If Gemini answers 503/429 it retries and tries fallback models, then Groq; if every LLM fails, the server builds the notes with the offline summarizer. The UI says which provider wrote the notes and why.
 - Cost safety: STT stops on **Leave**, when the tab closes (`sendBeacon`), when the server stops (Ctrl+C), and after `maxIdleTime` seconds of silence.
 
 ## Not done yet / next steps
@@ -102,4 +116,8 @@ Set `SUMMARY_PROVIDER=extractive` to skip the LLMs entirely (useful for testing 
 - Only one transcription language at a time (`AGORA_STT_LANGUAGE`). Agora STT supports up to 4, plus translation.
 - No authentication: anyone with the URL can join a channel. Production needs users, and channel tokens tied to them.
 - A rolling summary during long calls, and a summary per speaker.
-- Deploying the server with HTTPS so phones can join from outside the local network.
+- Deploying with a real certificate so phones can join from outside the local network (today: self-signed HTTPS on the LAN).
+- Device switching during the call (today the pickers are on the pre-join screen).
+- Screen sharing, chat and a participant list, which conventional meeting apps have.
+- Agora STT webhooks or RTM instead of polling the agent status every 8 s.
+- Persisted notes and a history of past calls.
